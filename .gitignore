@@ -1,0 +1,24 @@
+# 仮想環境
+.venv/
+
+# 前処理で生成されるデータ（PDFや索引は含めない）
+data/pdfs/*
+!data/pdfs/.gitkeep
+data/vector_db/*
+!data/vector_db/.gitkeep
+data/bm25_cache/*
+!data/bm25_cache/.gitkeep
+data/tables/*
+!data/tables/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# その他
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,11 @@
+{
+  "pdf_dir":             "./data/pdfs",
+  "vector_db_path":      "./data/vector_db",
+  "bm25_cache_path":     "./data/bm25_cache",
+  "tables_path":         "./data/tables",
+  "embed_model":         "intfloat/multilingual-e5-large",
+  "chunk_size":          500,
+  "chunk_overlap":       80,
+  "top_k":               5,
+  "similarity_threshold": 0.40
+}
