@@ -147,21 +147,25 @@ def run_pipeline():
         all_tables.extend(tables)
         print(f"    → チャンク: {len(chunks)}件 / 表: {len(tables)}件")
 
-        # ベクターDB に追加（バッチ処理）
+        # ベクターDB に追加（ChromaDB上限5461件/回のためバッチ分割）
         if chunks:
             passages = [f"passage: {c['text']}" for c in chunks]
             embeddings = embed.encode(
                 passages, batch_size=32, show_progress_bar=True
             )
-            coll.add(
-                ids=[c["id"] for c in chunks],
-                documents=[c["text"] for c in chunks],
-                embeddings=embeddings.tolist(),
-                metadatas=[
-                    {"pdf_name": c["pdf_name"], "page": c["page"]}
-                    for c in chunks
-                ],
-            )
+            CHROMA_BATCH = 5000
+            for i in range(0, len(chunks), CHROMA_BATCH):
+                batch_chunks = chunks[i : i + CHROMA_BATCH]
+                batch_embeddings = embeddings[i : i + CHROMA_BATCH]
+                coll.add(
+                    ids=[c["id"] for c in batch_chunks],
+                    documents=[c["text"] for c in batch_chunks],
+                    embeddings=batch_embeddings.tolist(),
+                    metadatas=[
+                        {"pdf_name": c["pdf_name"], "page": c["page"]}
+                        for c in batch_chunks
+                    ],
+                )
 
     # ── BM25 インデックス 保存 ──
     print("\nBM25インデックス作成中...")

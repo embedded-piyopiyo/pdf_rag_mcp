@@ -57,13 +57,96 @@ PDFをテキスト・表・ベクターの3種に変換してインデックス�
 uv run python -m preprocess.pipeline
 ```
 
+#### pipeline.py が行うこと
+
+##### 1. テキスト抽出・チャンク分割（`extract_text_chunks`）
+
+`pymupdf`（`fitz`）で各ページのテキストを取得し、`config.json` の `chunk_size` / `chunk_overlap` に従ってスライディングウィンドウで分割します。
+
+```python
+for i in range(0, len(text), chunk_size - chunk_overlap):
+    chunk = text[i : i + chunk_size]
+```
+
+40文字未満のチャンクは除外されます。各チャンクには以下のメタデータが付きます。
+
+| フィールド | 内容 |
+|-----------|------|
+| `id` | `md5("{pdf_name}:{page}:{offset}")` — 重複登録防止用 |
+| `pdf_name` | ファイル名（例: `manual.pdf`） |
+| `page` | ページ番号（1始まり） |
+| `offset` | ページ内の文字オフセット |
+
+##### 2. ベクターDB構築（`SentenceTransformer` + `ChromaDB`）
+
+`config.json` の `embed_model`（デフォルト: `intfloat/multilingual-e5-large`）でEmbeddingし、ChromaDBのコレクション `pdf_chunks` に登録します。
+
+```python
+passages = [f"passage: {chunk['text']}" for chunk in chunks]  # multilingual-e5の入力形式
+embeddings = embed.encode(passages, batch_size=32, show_progress_bar=True)
+coll.add(ids=..., documents=..., embeddings=..., metadatas=...)
+```
+
+- コレクションは実行のたびに**全件削除・再作成**されます（差分更新なし）
+- 類似度計算は **cosine** を使用（`hnsw:space: cosine`）
+- 初回はHugging Faceからモデルをダウンロード（約560MB、`~/.cache/huggingface/` に保存）
+
+##### 3. BM25インデックス作成（`janome` + `rank-bm25`）
+
+日本語・英語を混在トークナイズして `BM25Okapi` を構築し、`pickle` で保存します。
+
+```python
+def tokenize(text):
+    ja = [t.surface for t in tokenizer.tokenize(text) if len(t.surface) > 1]  # 形態素解析（2文字以上）
+    en = [w.lower() for w in text.split() if w.isascii() and len(w) > 2]      # ASCII単語（3文字以上）
+    return ja + en
+```
+
+保存先: `data/bm25_cache/index.pkl`（`{"bm25": BM25Okapi, "chunks": [...]}` の形式）
+
+##### 4. 表データ抽出（`tabula-py` or `pdfplumber`）
+
+`tabula-py` のインポートが成功した場合はJava経由で高精度抽出、失敗した場合は `pdfplumber` にフォールバックします。
+
+```python
+try:
+    import tabula        # Java必須・高精度
+except ImportError:
+    import pdfplumber    # Javaなし・代替
+```
+
+抽出した各表は以下の形式で `data/tables/all_tables.json` に保存されます。
+
+```json
+{
+  "pdf_name": "manual.pdf",
+  "page": 5,
+  "table_idx": 0,
+  "columns": ["Pin", "Signal", "Direction"],
+  "data": [{"Pin": "1", "Signal": "VCC", "Direction": "-"}, ...]
+}
+```
+
+#### 実行ログの見方
+
+```
+対象PDF: 3件
+  処理中: document.pdf
+    → チャンク: 120件 / 表: 5件   ← 1ファイルごとの集計
+Batches: 100%|████| 4/4 ...       ← Embeddingの進捗（batch_size=32単位）
+BM25インデックス作成中...
+完了: チャンク350件 / 表12件       ← この行が出れば成功
+```
+
+> 初回実行時はEmbeddingモデルのダウンロードが入るため数分かかります。2回目以降はオフラインで動作します。
+
 実行後、以下が自動生成されます。
 
 ```
 data/
 ├── vector_db/      ← ChromaDB（ベクター検索用）
-├── bm25_cache/     ← BM25インデックス
-└── tables/         ← 抽出済み表データ（JSON）
+├── bm25_cache/     ← BM25インデックス（index.pkl）
+└── tables/         ← 抽出済み表データ（all_tables.json）
 ```
 
 ### Step 3 — MCPサーバーを起動する（動作確認）
